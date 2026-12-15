@@ -14,3 +14,7 @@ data/clean/_v1_sin_calibrar/
 
 # [v2-evolucion] Archivos temporales de recuperación de Tableau
 *.twbr
+
+# [v2-evolucion] Registro local de llamadas al LLM (ms-ai-coach) y caché de pytest
+06_ms_ai_coach/logs/
+.pytest_cache/

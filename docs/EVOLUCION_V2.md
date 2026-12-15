@@ -72,3 +72,18 @@ El resultado esperado es **EQUIVALENTE**.
 
 En el repositorio se conservan los archivos de resultados de `data/clean/` de la entrega A8,
 coherentes con las cifras citadas en la memoria.
+
+## Fase 2: servicio `06_ms_ai_coach/`
+
+Prototipo funcional del microservicio AI Coach de la arquitectura final (hexagonal, FastAPI, Gemini).
+Ver `06_ms_ai_coach/README.md`.
+
+- Aplica a cada usuario los modelos de `models/` con `afilc_core`, sin reentrenar.
+- Calcula el Health Score (40/30/30), las señales de liquidez y las oportunidades de ahorro con
+  reglas deterministas.
+- Usa el LLM solo para redactar, con tres estrategias de prompt (zero-shot, few-shot y
+  encadenado). Controles automáticos de fidelidad numérica, contenido y estructura; si fallan, se
+  muestra una plantilla determinista.
+- Tests: `python -m pytest` desde `06_ms_ai_coach/`. El test de integración comprueba, en una
+  muestra de 300 usuarios, que el cálculo por usuario del servicio coincide con los resultados del
+  entrenamiento: proyección, perfil, recomendación y segmento.
