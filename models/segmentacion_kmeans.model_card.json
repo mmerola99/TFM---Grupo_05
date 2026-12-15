@@ -1,0 +1,45 @@
+{
+  "descripcion": "Segmentación comportamental de usuarios (K-Means)",
+  "algoritmo": "KMeans (n_init=10)",
+  "k": 7,
+  "metricas": {
+    "silueta": 0.6757,
+    "nmi_vs_perfil_origen_tink": 0.657,
+    "nmi_vs_perfil_laboral": 0.444
+  },
+  "variables": [
+    "tasa_ahorro_media_w",
+    "volatilidad_ahorro",
+    "pct_gasto_vivienda",
+    "pct_gasto_alimentacion",
+    "pct_gasto_transporte",
+    "pct_gasto_ocio",
+    "pct_gasto_otros"
+  ],
+  "limites_winsor_tasa_ahorro": [
+    -230.5017,
+    30.54670000000001
+  ],
+  "mapa_clusters": {
+    "4": 0,
+    "5": 1,
+    "6": 2,
+    "0": 3,
+    "1": 4,
+    "3": 5,
+    "2": 6
+  },
+  "usuarios_segmentados": 40000,
+  "limitaciones": [
+    "Entrenado sobre datos sintéticos: los segmentos reproducen en parte los 8 perfiles de origen del sandbox (ver NMI).",
+    "La composición del gasto se calcula sobre el gasto observado (antes de la imputación)."
+  ],
+  "nombre": "segmentacion_kmeans",
+  "version_registro": "2.0.0",
+  "fecha_entrenamiento": "2026-12-14T15:39:13Z",
+  "entorno": {
+    "scikit_learn": "1.9.0",
+    "python": "3.13.14"
+  },
+  "archivo": "segmentacion_kmeans.joblib"
+}

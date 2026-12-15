@@ -13,6 +13,13 @@
 # (inercia) y el coeficiente de silueta, se evalúan los resultados
 # cuantitativamente (silueta, tamaño de cada segmento) y se
 # interpretan cualitativamente relacionándolos con el TFM.
+#
+# [v2-evolucion] Evolución del TFM (entrega 4): construir_perfil_usuario()
+# y FEATURES_CLUSTERING se han trasladado sin cambios de lógica a
+# afilc_core/segmentacion.py, y al final del script se guarda el modelo
+# K-Means en el registro (models/) para que el microservicio ms-ai-coach
+# asigne el segmento a usuarios nuevos. Resultados idénticos a la versión
+# de la Asignatura 7 (comprobado con verifica_equivalencia.py).
 # ============================================================
 
 import os
@@ -33,6 +40,14 @@ from sklearn.decomposition import PCA
 
 from preprocesamiento import codificar_perfil_onehot
 
+# [v2-evolucion] Núcleo compartido con el microservicio ms-ai-coach
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from afilc_core.segmentacion import (construir_perfil_usuario,  # noqa: E402
+                                     FEATURES_CLUSTERING,
+                                     CATEGORIAS_SEGMENTACION as CATEGORIAS)
+from afilc_core.registro import guardar_modelo  # noqa: E402
+
 sns.set_style("whitegrid")
 sns.set_palette("Set2")
 
@@ -48,93 +63,18 @@ sklearn.set_config(working_memory=64)
 DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'clean')
 RANDOM_STATE = 42
 
-CATEGORIAS = ['vivienda', 'alimentacion', 'transporte', 'ocio', 'otros']
+# [v2-evolucion] CATEGORIAS (de segmentación) se importa de afilc_core.segmentacion
 
 
 # ============================================================
 # 1. AGREGACIÓN A NIVEL DE USUARIO
 # ============================================================
 
-def construir_perfil_usuario(df, df_obs=None):
-    """Agrega el dataset mensual (fila = usuario-mes) a un perfil
-    comportamental ESTABLE por usuario (fila = usuario).
-
-    Se agrega en vez de clusterizar usuario-mes directamente por una
-    razón de negocio, no solo técnica: un segmento tiene valor para
-    el producto (adaptar recomendaciones, tono, prioridades) cuando
-    identifica un tipo de persona estable, no un estado pasajero de
-    un mes concreto. Clusterizar usuario-mes haría que el mismo
-    usuario "saltara" de segmento mes a mes por ruido, lo cual no es
-    interpretable ni accionable.
-
-    Variables del perfil (todas numéricas, escala mensual media por
-    usuario a lo largo de todo su histórico disponible):
-      - ingreso_medio: salario medio mensual.
-      - ahorro_medio: ahorro medio mensual (€).
-      - tasa_ahorro_media: tasa de ahorro media (%).
-      - volatilidad_ahorro: desviación típica del ahorro mensual,
-        normalizada por el ingreso medio (coeficiente de variación),
-        para que sea comparable entre usuarios de distinto nivel de
-        renta (una desviación típica de 500€ es "mucha" volatilidad
-        para quien gana 1000€/mes y "poca" para quien gana 8000€/mes).
-      - pct_gasto_<categoria>: composición media del gasto por
-        categoría, como fracción del gasto total (perfil de consumo,
-        no solo de ahorro).
-      - edad, perfil: variables descriptivas. NO se usan para formar
-        los segmentos (ver FEATURES_CLUSTERING), solo para describirlos.
-    """
-    g = df.groupby('user_id')
-
-    perfil = pd.DataFrame({
-        'ingreso_medio': g['salario'].mean(),
-        'ahorro_medio': g['ahorro'].mean(),
-        'tasa_ahorro_media': g['tasa_ahorro_pct'].mean(),
-        'ahorro_std': g['ahorro'].std().fillna(0),
-        'edad': g['edad'].first(),
-        'perfil': g['perfil'].first(),
-        'n_meses_observados': g['ahorro'].count(),
-    })
-
-    # Volatilidad normalizada (coeficiente de variación del ahorro
-    # respecto al ingreso medio del propio usuario).
-    perfil['volatilidad_ahorro'] = (perfil['ahorro_std'] /
-                                     perfil['ingreso_medio'].replace(0, np.nan)).fillna(0)
-
-    # Composición del gasto: se calcula sobre el gasto OBSERVADO en las
-    # transacciones (antes de la imputación del gasto estructural, script
-    # 06b). El gasto imputado sigue por construcción la estructura media de
-    # la EPF 2024 y es igual para todos los usuarios, por lo que no aporta
-    # información de comportamiento; la composición del gasto observado sí
-    # refleja los hábitos de consumo discrecional de cada usuario.
-    go = df_obs.groupby('user_id') if df_obs is not None else g
-    gasto_total_medio = go['gasto_total'].mean()
-    for cat in CATEGORIAS:
-        perfil[f'pct_gasto_{cat}'] = (go[cat].mean() / gasto_total_medio.replace(0, np.nan)).reindex(perfil.index).fillna(0)
-
-    # Tasa de ahorro media winsorizada (percentiles 1 y 99): K-Means
-    # minimiza distancias euclídeas al cuadrado y es muy sensible a
-    # valores extremos; la tasa media presenta una cola izquierda muy
-    # larga (mínimo cercano a -1.000%, usuarios con gasto muy superior
-    # a su ingreso) que, sin acotar, dominaría la formación de clústeres.
-    lo, hi = perfil['tasa_ahorro_media'].quantile([0.01, 0.99])
-    perfil['tasa_ahorro_media_w'] = perfil['tasa_ahorro_media'].clip(lo, hi)
-
-    perfil = perfil.reset_index()
-    return perfil
-
-
-# Variables con las que se forman los segmentos: exclusivamente
-# comportamentales (cuánto ahorra el usuario, cuán estable es su
-# ahorro y cómo reparte su gasto). Se excluyen deliberadamente las
-# variables demográficas (edad, perfil laboral) y el nivel de ingreso,
-# para que los segmentos describan COMPORTAMIENTO financiero y no
-# reproduzcan una variable ya conocida. Se evaluó también la variante
-# con gasto absoluto por categoría (en euros, log1p): obtenía siluetas
-# similares pero reproducía en mayor medida el nivel de ingreso y el
-# perfil laboral (NMI con perfil más alto), por lo que se prefiere la
-# composición relativa del gasto.
-FEATURES_CLUSTERING = (['tasa_ahorro_media_w', 'volatilidad_ahorro']
-                       + [f'pct_gasto_{c}' for c in CATEGORIAS])
+# [v2-evolucion] construir_perfil_usuario() y FEATURES_CLUSTERING se han
+# trasladado sin cambios de lógica a afilc_core/segmentacion.py (importados
+# al inicio). Única novedad: los límites de winsorización de la tasa de
+# ahorro se devuelven en perfil.attrs['limites_winsor'] para guardarlos con
+# el modelo, ya que en servicio no se pueden calcular con un solo usuario.
 
 
 # ============================================================
@@ -338,6 +278,7 @@ if __name__ == '__main__':
     path_obs = os.path.join(DATA_DIR, '_v1_sin_calibrar', 'dataset_final_usuarios_tink.csv')
     df_obs = pd.read_csv(path_obs, usecols=['user_id', 'gasto_total'] + CATEGORIAS) if os.path.exists(path_obs) else None
     perfil = construir_perfil_usuario(df, df_obs)
+    limites_winsor = perfil.attrs['limites_winsor']  # [v2-evolucion]
     perfil = perfil.merge(df.groupby('user_id')[cols_perfil + ['profile_source']].first()
                           .reset_index(), on='user_id')
     print(f"\nPerfiles de usuario construidos: {len(perfil):,}")
@@ -367,6 +308,7 @@ if __name__ == '__main__':
         pd.DataFrame({'user_id': perfil['user_id'], 'c': etiquetas}), on='user_id')
     agr = tmp.groupby('c')[['ahorro', 'salario']].sum()
     orden = (agr['ahorro'] / agr['salario']).sort_values().index
+    mapa_clusters = {int(c): i for i, c in enumerate(orden)}  # [v2-evolucion] se guarda con el modelo
     perfil['cluster'] = pd.Series(etiquetas).map({c: i for i, c in enumerate(orden)}).values
 
     idx_sil = np.random.default_rng(RANDOM_STATE).choice(len(X_scaled), 20000, replace=False)
@@ -439,6 +381,33 @@ if __name__ == '__main__':
     }
     with open(os.path.join(DATA_DIR, 'segmentacion_diagnostico.json'), 'w', encoding='utf-8') as f:
         json.dump(diagnostico, f, indent=2, ensure_ascii=False, default=str)
+
+    # ── [v2-evolucion] REGISTRO DEL MODELO PARA EL SERVICIO ms-ai-coach ──
+    # Se guarda el K-Means ya entrenado con su escalador, las variables, la
+    # renumeración estable de los segmentos (S0 = menor tasa de ahorro) y los
+    # límites de winsorización, para asignar segmento a usuarios nuevos.
+    guardar_modelo('segmentacion_kmeans', {
+        'modelo': km_final, 'scaler': scaler,
+        'features_clustering': list(FEATURES_CLUSTERING),
+        'mapa_clusters': mapa_clusters,
+        'limites_winsor': [float(x) for x in limites_winsor],
+    }, {
+        'descripcion': 'Segmentación comportamental de usuarios (K-Means)',
+        'algoritmo': 'KMeans (n_init=10)', 'k': int(k_elegido),
+        'metricas': {'silueta': round(float(sil_final), 4),
+                     'nmi_vs_perfil_origen_tink': round(float(nmi_origen), 3),
+                     'nmi_vs_perfil_laboral': round(float(nmi_perfil), 3)},
+        'variables': list(FEATURES_CLUSTERING),
+        'limites_winsor_tasa_ahorro': [float(x) for x in limites_winsor],
+        'mapa_clusters': {str(k): v for k, v in mapa_clusters.items()},
+        'usuarios_segmentados': int(len(perfil)),
+        'limitaciones': [
+            'Entrenado sobre datos sintéticos: los segmentos reproducen en parte los '
+            '8 perfiles de origen del sandbox (ver NMI).',
+            'La composición del gasto se calcula sobre el gasto observado (antes de la imputación).',
+        ],
+    })
+    print("  [v2] Modelo registrado en models/: segmentacion_kmeans")
 
     print(f"\nArchivos guardados en: {DATA_DIR}")
     for nombre in ['segmentacion_evaluacion_k.png', 'segmentacion_clusters_pca.png',

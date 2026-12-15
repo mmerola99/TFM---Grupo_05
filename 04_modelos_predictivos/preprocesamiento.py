@@ -22,6 +22,13 @@
 # Cada decisión se apoya en un diagnóstico cuantitativo (no en
 # una regla general aplicada sin comprobar), conforme al criterio
 # de rigor metodológico de la rúbrica.
+#
+# [v2-evolucion] Evolución del TFM (entrega 4): las funciones que
+# también necesita el microservicio ms-ai-coach en producción
+# (codificar_perfil_onehot, aplicar_log_transform) se han trasladado
+# sin cambios a afilc_core/preprocesamiento.py y se importan desde
+# allí, para que entrenamiento y servicio usen el mismo código.
+# El diagnóstico (asimetría, gráficos) sigue en este archivo.
 # ============================================================
 
 import os
@@ -37,6 +44,13 @@ from scipy.stats import skew
 
 from sklearn.preprocessing import StandardScaler
 
+# [v2-evolucion] Acceso al núcleo compartido afilc_core (raíz del repositorio)
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from afilc_core.config import PERFIL_CATEGORIAS  # noqa: E402
+from afilc_core.preprocesamiento import (codificar_perfil_onehot,  # noqa: E402,F401
+                                         aplicar_log_transform)
+
 sns.set_style("whitegrid")
 sns.set_palette("Set2")
 
@@ -50,35 +64,15 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'clean')
 # marginal de ajuste.
 VARIABLES_MONETARIAS_A_EVALUAR = ['salario', 'gasto_total']
 
-PERFIL_CATEGORIAS = ['junior', 'medio', 'senior', 'freelance']
+# [v2-evolucion] PERFIL_CATEGORIAS se importa de afilc_core.config
 
 
 # ============================================================
 # 1. CODIFICACIÓN DE VARIABLES CATEGÓRICAS
 # ============================================================
 
-def codificar_perfil_onehot(df):
-    """Codifica la variable categórica nominal 'perfil' (junior /
-    medio / senior / freelance) mediante one-hot encoding.
-
-    Se descarta deliberadamente una codificación ordinal (p. ej.
-    junior=0, medio=1, senior=2, freelance=3): 'perfil' no tiene un
-    orden natural entre sus categorías (un perfil 'freelance' no es
-    'mayor' ni 'menor' que un perfil 'senior' en ninguna escala
-    continua), por lo que una codificación ordinal induciría en el
-    modelo una relación de magnitud inexistente en los datos. Se usa
-    drop_first=True para evitar colinealidad perfecta con el
-    intercepto (dummy variable trap) en los modelos lineales.
-
-    Devuelve el DataFrame con las columnas dummy añadidas y la lista
-    de nombres de esas columnas.
-    """
-    dummies = pd.get_dummies(
-        df['perfil'].astype(pd.CategoricalDtype(categories=PERFIL_CATEGORIAS)),
-        prefix='perfil', drop_first=True, dtype=float
-    )
-    df = pd.concat([df, dummies], axis=1)
-    return df, list(dummies.columns)
+# [v2-evolucion] codificar_perfil_onehot() trasladada a afilc_core/preprocesamiento.py
+# (importada al inicio de este archivo; lógica sin cambios).
 
 
 # ============================================================
@@ -100,24 +94,8 @@ def evaluar_asimetria(df, columnas):
     return resultados
 
 
-def aplicar_log_transform(df, columnas_a_transformar):
-    """Aplica log1p (log(1+x)) a las columnas indicadas y a sus
-    variantes rezagadas/móviles ya construidas (*_lag1, *_roll3),
-    si existen en el DataFrame. log1p (en vez de log simple) evita
-    -inf en observaciones con valor 0 o próximo a 0.
-
-    Devuelve el DataFrame con columnas nuevas sufijadas '_log' y la
-    lista de columnas creadas.
-    """
-    nuevas_columnas = []
-    for base in columnas_a_transformar:
-        candidatas = [base] + [f'{base}_lag1', f'{base}_roll3']
-        for col in candidatas:
-            if col in df.columns:
-                nueva = f'{col}_log'
-                df[nueva] = np.log1p(df[col].clip(lower=0))
-                nuevas_columnas.append(nueva)
-    return df, nuevas_columnas
+# [v2-evolucion] aplicar_log_transform() trasladada a afilc_core/preprocesamiento.py
+# (importada al inicio de este archivo; lógica sin cambios).
 
 
 def decidir_variables_a_transformar(df, umbral_skew=1.0):

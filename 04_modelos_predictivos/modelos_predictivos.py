@@ -34,6 +34,22 @@
 # apartado 4.1); este script importa y reutiliza esas mismas
 # funciones para garantizar que el modelado usa exactamente el
 # preprocesamiento allí descrito, sin lógica duplicada.
+#
+# ------------------------------------------------------------
+# [v2-evolucion] EVOLUCIÓN DEL TFM (entrega 4)
+# ------------------------------------------------------------
+# 1. Las funciones que también necesita el microservicio ms-ai-coach
+#    (variables rezagadas, fila de proyección T+1, explicación local y
+#    reglas prescriptivas) se han trasladado SIN CAMBIOS DE LÓGICA al
+#    paquete compartido afilc_core/ y se importan desde allí: un único
+#    código para entrenar y para servir.
+# 2. Al final del script se guardan los Modelos 1 y 2 en el registro
+#    de modelos (models/), con su escalador, variables y umbral, para
+#    que el servicio los use sin reentrenar.
+# Los resultados (métricas, CSV, figuras) son idénticos a los de la
+# versión de la Asignatura 7 (tag Git v1-asignatura8); se comprueba con
+# verifica_equivalencia.py. Las modificaciones llevan la marca
+# [v2-evolucion].
 # ============================================================
 
 import os
@@ -60,6 +76,18 @@ from sklearn.metrics import (mean_absolute_error, r2_score,
 from preprocesamiento import (codificar_perfil_onehot, aplicar_log_transform,
                                decidir_variables_a_transformar)
 
+# [v2-evolucion] Núcleo compartido con el microservicio ms-ai-coach
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from afilc_core.config import CATEGORIAS, PERFIL_ONEHOT_COLS  # noqa: E402,F401
+from afilc_core.features import build_lag_features as _build_lag_features_core  # noqa: E402
+from afilc_core.features import construir_fila_futura, separar_reales_y_pronostico  # noqa: E402,F401
+from afilc_core.xai import explicacion_local  # noqa: E402
+from afilc_core.prescriptivo import (FLEXIBILIDAD_CATEGORIAS, TOPE_REDUCCION,  # noqa: E402,F401
+                                     CATEGORIAS_AJUSTABLES, clasificar_perfil_ahorro,
+                                     generar_recomendacion as _generar_recomendacion_core)
+from afilc_core.registro import guardar_modelo  # noqa: E402
+
 sns.set_style("whitegrid")
 sns.set_palette("Set2")
 
@@ -68,14 +96,13 @@ CLEAN_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'clean')
 os.makedirs(CLEAN_DIR, exist_ok=True)
 
 RANDOM_STATE = 42
-CATEGORIAS = ['vivienda', 'alimentacion', 'transporte', 'ocio',
-              'salud', 'educacion', 'otros']
+# [v2-evolucion] CATEGORIAS se importa de afilc_core.config
 
 # Codificación de 'perfil': one-hot encoding (ver preprocesamiento.py),
 # no ordinal — 'perfil' es una categórica nominal sin orden natural.
 # Columnas dummy resultantes (junior es la categoría base, omitida por
 # drop_first=True en codificar_perfil_onehot).
-PERFIL_ONEHOT_COLS = ['perfil_medio', 'perfil_senior', 'perfil_freelance']
+# [v2-evolucion] PERFIL_ONEHOT_COLS se importa de afilc_core.config
 
 # Umbral de perfil_ahorro: se lee del JSON generado por
 # 06_prepara_usuarios_tink.py (mediana empírica de este dataset) para
@@ -134,134 +161,25 @@ def cargar_dataset(path):
 # INGENIERÍA DE VARIABLES TEMPORALES (anti-leakage)
 # ============================================================
 
+# [v2-evolucion] La construcción de las variables rezagadas vive ahora en
+# afilc_core/features.py (lógica sin cambios). Aquí se mantiene la misma
+# función con la misma firma: decide con el diagnóstico de asimetría qué
+# variables transformar con log1p y guarda esa decisión en VARIABLES_LOG,
+# que se almacena con el modelo para que el servicio aplique exactamente la
+# misma transformación.
+VARIABLES_LOG = None
+
+
 def build_lag_features(df):
-    """Construye, para cada usuario y cada mes t, un vector de
-    predictores basado exclusivamente en los meses t-1, t-2 y t-3.
-
-    El mes t conserva únicamente su variable objetivo (ahorro,
-    perfil_ahorro) y las variables verdaderamente exógenas o estáticas
-    que no participan de la identidad ahorro = salario - gasto_total:
-    edad, perfil (codificado one-hot) e ipc (rezagado un mes, ya que
-    el IPC de un mes se publica con retraso y no está disponible al
-    inicio de éste).
-
-    De este modo ningún predictor del mes t puede reconstruir
-    algebraicamente el ahorro de ese mismo mes.
-
-    'salud' y 'educacion' se excluyen de las features del modelo (no
-    de CATEGORIAS en general, que sigue usándose para la capa
-    prescriptiva): tienen desviación estándar 0 en la totalidad del
-    dataset (639.433 filas), es decir, ninguna transacción de estas
-    categorías está presente en los datos derivados de Tink —
-    consistente con la limitación ya documentada en
-    sgbd/docs/tink_mapping.md sobre la categorización de
-    transacciones aún pendiente. Incluir una columna constante como
-    predictor no aporta información y solo añade ruido a la matriz
-    de diseño.
-
-    Salario y gasto_total (y sus rezagos/medias móviles) se incluyen
-    en su versión log1p: preprocesamiento.py evalúa su asimetría
-    (skew salario=1.06, skew gasto_total=13.01) y, superando el
-    umbral de |skew|>1, confirma empíricamente (comparación de MAE/R²
-    del Modelo 1) que la transformación logarítmica mejora el ajuste
-    frente a las variables originales. 'ahorro' se deja sin
-    transformar: contiene valores negativos y es la variable
-    objetivo del Modelo 1, donde se prioriza la interpretabilidad de
-    los coeficientes en euros.
-    """
-    df = df.copy()
-    g = df.groupby('user_id')
-
-    # IPC rezagado (variable macro exógena, no depende del usuario)
-    df['ipc_lag1'] = g['ipc_mensual'].shift(1)
-
-    # Ahorro: 3 rezagos individuales + media móvil de los 3 meses previos
-    for lag in (1, 2, 3):
-        df[f'ahorro_lag{lag}'] = g['ahorro'].shift(lag)
-    df['ahorro_roll3'] = g['ahorro'].transform(lambda s: s.shift(1).rolling(3).mean())
-
-    # Salario y gasto total: nivel reciente + tendencia (media móvil)
-    df['salario_lag1'] = g['salario'].shift(1)
-    df['salario_roll3'] = g['salario'].transform(lambda s: s.shift(1).rolling(3).mean())
-    df['gasto_total_lag1'] = g['gasto_total'].shift(1)
-    df['gasto_total_roll3'] = g['gasto_total'].transform(lambda s: s.shift(1).rolling(3).mean())
-
-    # Transformación logarítmica (justificada empíricamente en
-    # preprocesamiento.py) de salario y gasto_total, aplicada también
-    # a sus rezagos/medias móviles ya construidos arriba.
-    _, variables_a_transformar = decidir_variables_a_transformar(df)
-    df, _ = aplicar_log_transform(df, variables_a_transformar)
-
-    # Categorías de gasto: patrón reciente (un rezago es suficiente para
-    # capturar el mix de consumo sin disparar la dimensionalidad)
-    for cat in CATEGORIAS:
-        df[f'{cat}_lag1'] = g[cat].shift(1)
-
-    categorias_con_varianza = [c for c in CATEGORIAS if c not in ('salud', 'educacion')]
-
-    feature_cols = (
-        ['edad'] + PERFIL_ONEHOT_COLS +
-        ['ipc_lag1',
-         'ahorro_lag1', 'ahorro_lag2', 'ahorro_lag3', 'ahorro_roll3',
-         'salario_lag1_log', 'salario_roll3_log',
-         'gasto_total_lag1_log', 'gasto_total_roll3_log']
-        + [f'{cat}_lag1' for cat in categorias_con_varianza]
-    )
-
-    return df, feature_cols
+    """Construye las variables rezagadas (meses t-1, t-2, t-3) sin fuga de
+    información. Ver afilc_core.features.build_lag_features()."""
+    global VARIABLES_LOG
+    _, VARIABLES_LOG = decidir_variables_a_transformar(df)
+    return _build_lag_features_core(df, VARIABLES_LOG)
 
 
-def construir_fila_futura(df_raw):
-    """Construye, para cada usuario, una fila 'virtual' correspondiente
-    al mes inmediatamente posterior al último mes disponible en sus
-    datos (t = T+1), con todas las variables de resultado del propio
-    mes (ahorro, salario, gasto por categoría, tasa de ahorro, perfil
-    de ahorro, ipc) puestas a NaN, ya que ese mes todavía no ha
-    ocurrido.
-
-    Esta fila se concatena con el histórico real y se pasa por
-    build_lag_features(): al calcular los rezagos con groupby+shift,
-    la fila virtual hereda automáticamente como 'lag1' los valores
-    REALES del último mes conocido (T), como 'lag2' los de T-1, etc.
-    De esta forma la proyección a T+1 usa exactamente los mismos 3
-    meses de histórico que el modelo usó en entrenamiento, y no
-    reproduce una estimación del propio mes T (que ya es conocido).
-    """
-    ultima_fila = (df_raw.sort_values(['user_id', 'fecha_dt'])
-                   .groupby('user_id').tail(1).copy())
-    ultima_fila['fecha_dt'] = ultima_fila['fecha_dt'] + pd.DateOffset(months=1)
-    ultima_fila['fecha'] = ultima_fila['fecha_dt'].dt.strftime('%Y-%m')
-
-    columnas_resultado = (['ahorro', 'salario', 'gasto_total',
-                            'tasa_ahorro_pct', 'perfil_ahorro', 'ipc_mensual']
-                          + CATEGORIAS)
-    for col in columnas_resultado:
-        ultima_fila[col] = np.nan
-
-    ultima_fila['es_pronostico'] = True
-    return ultima_fila
-
-
-def separar_reales_y_pronostico(df_con_lags, feature_cols):
-    """A partir del dataframe con rezagos ya calculados (histórico real
-    + fila virtual T+1 por usuario), separa:
-      - df_entrenable: meses reales con objetivo conocido y con
-        histórico suficiente (se descartan los 3 primeros meses de
-        cada usuario), listo para entrenar/evaluar.
-      - df_pronostico: la fila T+1 de cada usuario, lista para generar
-        la proyección individual (Modelo 1-bis), una vez el modelo
-        esté entrenado.
-    """
-    es_pronostico = df_con_lags.get('es_pronostico', False)
-    if not isinstance(es_pronostico, pd.Series):
-        es_pronostico = pd.Series(False, index=df_con_lags.index)
-    es_pronostico = es_pronostico.fillna(False).astype(bool)
-
-    df_pronostico = df_con_lags.loc[es_pronostico].dropna(subset=feature_cols).reset_index(drop=True)
-    df_entrenable = (df_con_lags.loc[~es_pronostico]
-                      .dropna(subset=feature_cols)
-                      .reset_index(drop=True))
-    return df_entrenable, df_pronostico
+# [v2-evolucion] construir_fila_futura() y separar_reales_y_pronostico()
+# trasladadas a afilc_core/features.py (importadas al inicio; sin cambios).
 
 
 # ============================================================
@@ -281,21 +199,8 @@ def split_por_usuario(df, test_size=0.2, random_state=RANDOM_STATE):
 # INTERPRETABILIDAD (XAI)
 # ============================================================
 
-def explicacion_local(coef, intercept, x_std, feature_names, top_n=6):
-    """Descompone una predicción individual en la contribución de cada
-    variable: contribución_i = coeficiente_i * valor_estandarizado_i.
-    La suma de las contribuciones más el intercepto reproduce la
-    predicción del modelo, lo que permite explicar 'por qué' el modelo
-    ha emitido ese valor concreto para ese usuario/mes (interpretabilidad
-    local), complementando el gráfico de coeficientes globales."""
-    contribuciones = coef * x_std
-    orden = np.argsort(-np.abs(contribuciones))[:top_n]
-    detalle = pd.DataFrame({
-        'variable': np.array(feature_names)[orden],
-        'contribucion': contribuciones[orden],
-    })
-    prediccion_reconstruida = contribuciones.sum() + intercept
-    return detalle, prediccion_reconstruida
+# [v2-evolucion] explicacion_local() trasladada a afilc_core/xai.py
+# (importada al inicio; sin cambios).
 
 
 def build_chained_savings_index(df):
@@ -629,21 +534,10 @@ tasa_predicha = (ahorro_predicho_usuario / salario_proxy.replace(0, np.nan) * 10
 
 
 def clasificar_saving_profile(tasa):
-    """Umbral de perfil de ahorro (esquema binario). Se lee, si existe, de
-    perfil_ahorro_thresholds_tink.json (mediana empirica calculada por
-    06_prepara_usuarios_tink.py sobre este mismo dataset), para mantener
-    coherencia con el target ya presente en los datos que entrena el
-    Modelo 2. Si el archivo no existe (p. ej. al trabajar con el dataset
-    sintetico original), se recurre al umbral absoluto clasico (15%)
-    como fallback. Ver docstring de compute_saving_profile_threshold()
-    en 06_prepara_usuarios_tink.py para la justificacion metodologica
-    completa (incluye el historial de las versiones anteriores: umbral
-    absoluto -> terciles -> binario por mediana)."""
-    if pd.isna(tasa):
-        return np.nan
-    if tasa >= UMBRAL_MEDIANA_AHORRO:
-        return 'ahorro_adecuado'
-    return 'ahorro_insuficiente'
+    """Umbral de perfil de ahorro (esquema binario por mediana, leído de
+    perfil_ahorro_thresholds_tink.json). [v2-evolucion] La regla vive en
+    afilc_core/prescriptivo.py; aquí se aplica con el umbral del dataset."""
+    return clasificar_perfil_ahorro(tasa, UMBRAL_MEDIANA_AHORRO)
 
 
 perfil_predicho = tasa_predicha.apply(clasificar_saving_profile)
@@ -730,70 +624,15 @@ print("\n" + "=" * 60)
 print("CAPA PRESCRIPTIVA — Recomendaciones de ajuste de gasto")
 print("=" * 60)
 
-FLEXIBILIDAD_CATEGORIAS = {
-    'vivienda': 'rigida', 'salud': 'rigida', 'educacion': 'rigida',
-    'alimentacion': 'semi_flexible', 'transporte': 'semi_flexible',
-    'ocio': 'flexible', 'otros': 'flexible',
-}
-TOPE_REDUCCION = {'flexible': 0.20, 'semi_flexible': 0.10, 'rigida': 0.0}
-CATEGORIAS_AJUSTABLES = [c for c, f in FLEXIBILIDAD_CATEGORIAS.items() if f != 'rigida']
-
-
+# [v2-evolucion] FLEXIBILIDAD_CATEGORIAS, TOPE_REDUCCION,
+# CATEGORIAS_AJUSTABLES y la lógica de generar_recomendacion() se han
+# trasladado sin cambios a afilc_core/prescriptivo.py. Esta función mantiene
+# la firma original y pasa el umbral de ahorro del dataset.
 def generar_recomendacion(fila_pronostico, x_std, coef, intercept, feature_names,
                            tasa_predicha, perfil_predicho):
-    if perfil_predicho == 'ahorro_adecuado' or pd.isna(perfil_predicho):
-        return {'requiere_ajuste': False, 'motivo': 'objetivo_ya_alcanzado', 'ajustes': []}
-
-    objetivo_pct = UMBRAL_MEDIANA_AHORRO
-    salario_proxy_fila = fila_pronostico['salario_lag1']
-    ahorro_objetivo = objetivo_pct / 100 * salario_proxy_fila
-    ahorro_predicho_fila = tasa_predicha / 100 * salario_proxy_fila
-    brecha = round(ahorro_objetivo - ahorro_predicho_fila, 2)
-    if brecha <= 0:
-        return {'requiere_ajuste': False, 'motivo': 'objetivo_ya_alcanzado', 'ajustes': []}
-
-    contribuciones = pd.Series(coef * x_std, index=feature_names)
-    orden_categorias = sorted(
-        CATEGORIAS_AJUSTABLES,
-        key=lambda c: contribuciones.get(f'{c}_lag1', 0.0)
-    )  # más negativo (penaliza más el ahorro) primero
-
-    ajustes = []
-    restante = brecha
-    for cat in orden_categorias:
-        if restante <= 0:
-            break
-        gasto_actual = fila_pronostico[f'{cat}_lag1']
-        if pd.isna(gasto_actual) or gasto_actual <= 0:
-            continue
-        tope = TOPE_REDUCCION[FLEXIBILIDAD_CATEGORIAS[cat]] * gasto_actual
-        reduccion = round(min(tope, restante), 2)
-        if reduccion <= 0:
-            continue
-        ajustes.append({
-            'categoria': cat,
-            'gasto_actual_ultimo_mes': round(gasto_actual, 2),
-            'reduccion_sugerida_eur': reduccion,
-            'reduccion_sugerida_pct': round(reduccion / gasto_actual * 100, 1),
-        })
-        restante = round(restante - reduccion, 2)
-
-    ahorro_estimado_tras_ajuste = round(ahorro_predicho_fila + (brecha - restante), 2)
-    tasa_estimada_tras_ajuste = round(
-        ahorro_estimado_tras_ajuste / salario_proxy_fila * 100, 2
-    ) if salario_proxy_fila else np.nan
-
-    return {
-        'requiere_ajuste': True,
-        'motivo': f'proyeccion_por_debajo_de_{objetivo_pct:.0f}pct',
-        'objetivo_pct': objetivo_pct,
-        'brecha_ahorro_eur': brecha,
-        'brecha_cubierta_eur': round(brecha - restante, 2),
-        'brecha_cubierta_pct': round((brecha - restante) / brecha * 100, 1) if brecha else 0.0,
-        'ahorro_estimado_tras_ajuste': ahorro_estimado_tras_ajuste,
-        'tasa_ahorro_estimada_tras_ajuste': tasa_estimada_tras_ajuste,
-        'ajustes': ajustes,
-    }
+    return _generar_recomendacion_core(fila_pronostico, x_std, coef, intercept,
+                                       feature_names, tasa_predicha, perfil_predicho,
+                                       UMBRAL_MEDIANA_AHORRO)
 
 
 recomendaciones = []
@@ -1324,6 +1163,58 @@ metricas = {
 }
 with open(f"{CLEAN_DIR}/metricas_modelos.json", 'w') as f:
     json.dump(metricas, f, indent=2)
+
+# ── [v2-evolucion] REGISTRO DE MODELOS PARA EL SERVICIO ms-ai-coach ──
+# Se guardan los modelos ya entrenados (no se reentrena nada) junto con
+# todo lo necesario para usarlos sobre usuarios nuevos: escalador ajustado
+# en train, orden de las variables, variables transformadas con log1p y
+# umbral de ahorro. El ensemble HGB no se registra: se usa solo como
+# comparación (rúbrica 4.3) y el servicio necesita modelos lineales
+# explicables para la capa prescriptiva.
+_limitaciones_comunes = [
+    'Entrenado sobre datos sintéticos generados a partir de 8 perfiles del sandbox de Tink.',
+    'El 86,1 % del gasto del dataset es imputado (calibración con la EPF 2024 del INE).',
+    'Requiere al menos 3 meses de histórico por usuario para proyectar.',
+]
+_datos_entrenamiento = {
+    'dataset': 'data/clean/dataset_final_usuarios_tink.csv',
+    'registros': int(df_raw.shape[0]), 'usuarios': int(df_raw['user_id'].nunique()),
+    'periodo': [str(df_raw['fecha'].min()), str(df_raw['fecha'].max())],
+    'usuarios_train': int(train_df['user_id'].nunique()),
+    'usuarios_test': int(test_df['user_id'].nunique()),
+}
+guardar_modelo('modelo1_ahorro', {
+    'modelo': lr_model, 'scaler': scaler, 'feature_cols': list(feature_cols),
+    'variables_log': list(VARIABLES_LOG), 'umbral_mediana_pct': UMBRAL_MEDIANA_AHORRO,
+}, {
+    'descripcion': 'Modelo 1 / 1-bis: predicción del ahorro del mes siguiente (EUR)',
+    'algoritmo': nombre_m1, 'hiperparametros': params_m1,
+    'metricas_test': {'mae_eur': round(float(mae_lr), 2), 'r2': round(float(r2_lr), 4)},
+    'baselines_test': baselines_m1_out,
+    'variables': list(feature_cols), 'variables_log': list(VARIABLES_LOG),
+    'umbral_mediana_pct': UMBRAL_MEDIANA_AHORRO,
+    'datos_entrenamiento': _datos_entrenamiento,
+    'limitaciones': _limitaciones_comunes + [
+        'El error medio es del mismo orden que el ahorro medio mensual: '
+        'capta el nivel de ahorro típico del usuario, no sus oscilaciones.'],
+})
+guardar_modelo('modelo2_perfil_ahorro', {
+    'modelo': clf_model, 'scaler': scaler2, 'feature_cols': list(feature_cols),
+    'variables_log': list(VARIABLES_LOG), 'umbral_mediana_pct': UMBRAL_MEDIANA_AHORRO,
+    'clases': [str(c) for c in clf_model.classes_],
+}, {
+    'descripcion': 'Modelo 2: clasificación del mes siguiente en ahorro adecuado / insuficiente',
+    'algoritmo': 'LogisticRegression (class_weight=balanced)', 'hiperparametros': params_m2,
+    'metricas_test': {'accuracy': round(float(acc), 4), 'f1_macro': round(float(f1_macro_m2), 4)},
+    'baselines_test': baselines_m2_out,
+    'clases': [str(c) for c in clf_model.classes_],
+    'variables': list(feature_cols), 'variables_log': list(VARIABLES_LOG),
+    'umbral_mediana_pct': UMBRAL_MEDIANA_AHORRO,
+    'datos_entrenamiento': _datos_entrenamiento,
+    'limitaciones': _limitaciones_comunes + [
+        'El umbral (mediana) se calculó sobre el dataset sintético; debe recalibrarse con datos reales.'],
+})
+print("  [v2] Modelos registrados en models/: modelo1_ahorro, modelo2_perfil_ahorro")
 
 # ── GUARDAR DATASETS ─────────────────────────────────────────
 df_model.to_csv(f"{CLEAN_DIR}/dataset_final_usuarios.csv", index=False)

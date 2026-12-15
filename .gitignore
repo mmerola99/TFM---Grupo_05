@@ -7,3 +7,10 @@ data/clean/dataset_final_usuarios.csv
 __pycache__/
 
 data/clean/_v1_sin_calibrar/
+
+# [v2-evolucion] Claves y secretos (p. ej. GEMINI_API_KEY): nunca al repositorio
+.env
+*.env
+
+# [v2-evolucion] Archivos temporales de recuperación de Tableau
+*.twbr

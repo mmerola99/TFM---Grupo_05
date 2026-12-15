@@ -1,0 +1,75 @@
+{
+  "descripcion": "Modelo 2: clasificación del mes siguiente en ahorro adecuado / insuficiente",
+  "algoritmo": "LogisticRegression (class_weight=balanced)",
+  "hiperparametros": {
+    "C": 0.01
+  },
+  "metricas_test": {
+    "accuracy": 0.6699,
+    "f1_macro": 0.6698
+  },
+  "baselines_test": {
+    "Clase mayoritaria": {
+      "accuracy": 0.5028,
+      "f1_macro": 0.3346
+    },
+    "Persistencia (clase del mes anterior)": {
+      "accuracy": 0.6492,
+      "f1_macro": 0.6492
+    }
+  },
+  "clases": [
+    "ahorro_adecuado",
+    "ahorro_insuficiente"
+  ],
+  "variables": [
+    "edad",
+    "perfil_medio",
+    "perfil_senior",
+    "perfil_freelance",
+    "ipc_lag1",
+    "ahorro_lag1",
+    "ahorro_lag2",
+    "ahorro_lag3",
+    "ahorro_roll3",
+    "salario_lag1_log",
+    "salario_roll3_log",
+    "gasto_total_lag1_log",
+    "gasto_total_roll3_log",
+    "vivienda_lag1",
+    "alimentacion_lag1",
+    "transporte_lag1",
+    "ocio_lag1",
+    "otros_lag1"
+  ],
+  "variables_log": [
+    "salario",
+    "gasto_total"
+  ],
+  "umbral_mediana_pct": 10.52,
+  "datos_entrenamiento": {
+    "dataset": "data/clean/dataset_final_usuarios_tink.csv",
+    "registros": 639433,
+    "usuarios": 40000,
+    "periodo": [
+      "2021-08",
+      "2026-07"
+    ],
+    "usuarios_train": 19901,
+    "usuarios_test": 4976
+  },
+  "limitaciones": [
+    "Entrenado sobre datos sintéticos generados a partir de 8 perfiles del sandbox de Tink.",
+    "El 86,1 % del gasto del dataset es imputado (calibración con la EPF 2024 del INE).",
+    "Requiere al menos 3 meses de histórico por usuario para proyectar.",
+    "El umbral (mediana) se calculó sobre el dataset sintético; debe recalibrarse con datos reales."
+  ],
+  "nombre": "modelo2_perfil_ahorro",
+  "version_registro": "2.0.0",
+  "fecha_entrenamiento": "2026-12-14T11:55:31Z",
+  "entorno": {
+    "scikit_learn": "1.9.0",
+    "python": "3.13.14"
+  },
+  "archivo": "modelo2_perfil_ahorro.joblib"
+}
