@@ -79,12 +79,7 @@ class ServicioCoach:
         if usar_cache and clave in self._cache_aseso:
             return self._cache_aseso[clave]
 
-        d = self.diagnostico(user_id)
-        hs = calcular_health_score(user_id, d.indicadores)
-        senales = detectar_senales(d)
-        oportunidades = self._oportunidades_base(d)
-        hechos = construir_hechos(d, hs, senales, oportunidades)
-
+        d, hs, senales, oportunidades, hechos = self.preparar(user_id)
         narrativa, meta = self.narrar(hechos, estrategia, user_id)
 
         textos_op = {o['categoria']: o for o in narrativa['oportunidades']}
@@ -104,6 +99,17 @@ class ServicioCoach:
         if usar_cache:
             self._cache_aseso[clave] = resultado
         return resultado
+
+    def preparar(self, user_id: int):
+        """Parte determinista del asesoramiento: diagnóstico, Health Score,
+        señales, oportunidades y HECHOS para el LLM. Pública para que los
+        experimentos (07_experimentos_ia) comparen estrategias de prompt sobre
+        exactamente los mismos HECHOS."""
+        d = self.diagnostico(user_id)
+        hs = calcular_health_score(user_id, d.indicadores)
+        senales = detectar_senales(d)
+        oportunidades = self._oportunidades_base(d)
+        return d, hs, senales, oportunidades, construir_hechos(d, hs, senales, oportunidades)
 
     def _oportunidades_base(self, d: DiagnosticoUsuario) -> List[SavingOpportunity]:
         """Oportunidades = ajustes de la capa prescriptiva, priorizados por

@@ -87,3 +87,17 @@ Ver `06_ms_ai_coach/README.md`.
 - Tests: `python -m pytest` desde `06_ms_ai_coach/`. El test de integración comprueba, en una
   muestra de 300 usuarios, que el cálculo por usuario del servicio coincide con los resultados del
   entrenamiento: proyección, perfil, recomendación y segmento.
+
+## Fase 3: experimentos de IA (`07_experimentos_ia/`)
+
+Ver `07_experimentos_ia/README.md`.
+
+- **Experimento A: comparación de estrategias de prompt.** Zero-shot, few-shot y encadenado, frente
+  a la plantilla determinista, sobre una muestra estratificada por segmento y situación, con
+  repeticiones. Incluye métricas automáticas, análisis de equidad y una evaluación humana a ciegas.
+- **Experimento B:** contraste de H1 (clasificador de transacciones). Se añadirá en el siguiente
+  paquete.
+- **Cambios en el servicio:**
+  - nuevo método público `ServicioCoach.preparar()`, para que los experimentos usen exactamente
+    los mismos HECHOS que el servicio;
+  - texto de la plantilla para el caso de colchón nulo (antes indicaba «unos 0,0 meses»).

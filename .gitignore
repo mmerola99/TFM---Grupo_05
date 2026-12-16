@@ -18,3 +18,7 @@ data/clean/_v1_sin_calibrar/
 # [v2-evolucion] Registro local de llamadas al LLM (ms-ai-coach) y caché de pytest
 06_ms_ai_coach/logs/
 .pytest_cache/
+
+# [v2-evolucion] Pruebas en seco de los experimentos con el LLM simulado
+07_experimentos_ia/resultados/a_respuestas_mock*.jsonl
+07_experimentos_ia/resultados/*.bak

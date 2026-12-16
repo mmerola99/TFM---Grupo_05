@@ -52,6 +52,9 @@ def texto_senal(s: Dict) -> Dict:
     elif s['tipo'] == 'ahorro_bajo':
         msg = (f"Tu ahorro previsto para el próximo mes es del {pct(s['tasa_ahorro_prevista_pct'])} "
                f"de tus ingresos, por debajo del {pct(s['umbral_pct'])}. Revisa tus gastos variables.")
+    elif s['meses_de_gasto_cubiertos'] < 0.1:
+        msg = ("Todavía no tienes un ahorro acumulado que cubra tu gasto habitual. Reservar una parte fija "
+               "cada mes te ayudará a crear ese colchón.")
     else:
         msg = (f"Tu ahorro acumulado cubriría unos {numero_es(s['meses_de_gasto_cubiertos'], 1)} meses "
                "de gasto habitual. Reservar una parte fija cada mes te ayudará a ampliar ese colchón.")
