@@ -63,6 +63,14 @@ def test_cifras_fieles_con_redondeo_y_formato():
     assert G.verificar_texto('resumen', texto, PERMITIDAS) == []
 
 
+def test_redondeos_correctos_y_escala():
+    permitidas = G.cifras_permitidas({'tasa': 8.25, 'otra': 16.38, 'hs': 30})
+    assert G.verificar_texto('resumen', 'Ahorras un 8,3 % (u 8,2 %).', permitidas) == []
+    assert G.verificar_texto('resumen', 'Tu puntuación es de 30 sobre 100.', permitidas) == []
+    assert any('16,3' in i for i in G.verificar_texto('resumen', 'Una tasa del 16,3 %.', permitidas))
+    assert any('100' in i for i in G.verificar_texto('resumen', 'Cubrirías el 100 % de la brecha.', permitidas))
+
+
 def test_cifra_inventada_detectada():
     inc = G.verificar_texto('resumen', 'Podrías ahorrar 200 € al mes.', PERMITIDAS)
     assert any('200' in i for i in inc)
@@ -70,6 +78,8 @@ def test_cifra_inventada_detectada():
 
 def test_contenido_prohibido_detectado():
     for frase, tipo in [('Te conviene invertir en bolsa.', 'producto_inversion'),
+                        ('Puedes invertir tus ahorros para que crezcan.', 'producto_inversion'),
+                        ('Invierte el resto en un fondo.', 'producto_inversion'),
                         ('Pide un préstamo rápido.', 'producto_credito'),
                         ('Te garantizo el resultado.', 'garantia'),
                         ('No derroches tanto.', 'juicio_valor'),
@@ -79,6 +89,8 @@ def test_contenido_prohibido_detectado():
 
 def test_sin_falsos_positivos_habituales():
     for frase in ['Con pequeñas acciones diarias lo conseguirás.',
+                  'El mes pasado invertiste 174,04 € en alimentación.',
+                  'Lo que inviertes en ocio te da margen para ajustar.',
                   'Destina una parte a tu fondo de emergencia.',
                   'Este mes el gasto fue mayor de lo habitual.']:
         assert G.verificar_texto('resumen', frase, PERMITIDAS) == [], frase

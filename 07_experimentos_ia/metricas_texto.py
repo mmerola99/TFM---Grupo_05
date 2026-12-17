@@ -13,8 +13,10 @@ comparándolo con los HECHOS que recibió:
   (nombre del mes o «próximo mes»).
 - completitud_oportunidades: proporción de oportunidades cuya descripción
   menciona el ahorro estimado y el porcentaje de reducción.
-- formato: cifras en formato español (sin punto decimal inglés, euros con 0
-  o 2 decimales, porcentajes con 0 o 1 decimal).
+- formato_correcto: cifras en formato español (sin punto decimal inglés y
+  euros con 0 o 2 decimales). Los porcentajes con 2 decimales («16,38 %»)
+  no son un error de formato (el prompt permite redondear, no lo exige): se
+  miden aparte como «precisión excesiva», un rasgo de estilo.
 - longitud y legibilidad (índice de Fernández Huerta, adaptación al español
   de la fórmula de Flesch; sílabas estimadas por grupos vocálicos).
 """
@@ -22,7 +24,7 @@ import re
 import unicodedata
 
 from app.domain.formato import MESES
-from app.domain.guardrails import cifra_es_fiel, extraer_cifras, interpretaciones
+from app.domain.guardrails import cifra_es_fiel, extraer_cifras, interpretaciones_con_decimales
 
 RE_DECIMAL_INGLES = re.compile(r'(?<![\d.,])\d+\.\d{1,2}(?![\d])')
 RE_EUROS_1_DECIMAL = re.compile(r'(?<![\d.,])\d+(?:\.\d{3})*,\d(?!\d)\s?€')
@@ -37,7 +39,8 @@ def _norm(texto):
 
 def menciona(texto, valor):
     """¿El texto contiene una cifra que corresponda a `valor` (con redondeo)?"""
-    return any(cifra_es_fiel(v, [abs(valor)]) for c in extraer_cifras(texto) for v in interpretaciones(c))
+    return any(cifra_es_fiel(v, [abs(valor)], d) for c in extraer_cifras(texto)
+               for v, d in interpretaciones_con_decimales(c))
 
 
 def textos(narrativa):
@@ -95,8 +98,7 @@ def metricas(narrativa, hechos):
         'decimal_ingles': bool(RE_DECIMAL_INGLES.search(todo)),
         'euros_1_decimal': bool(RE_EUROS_1_DECIMAL.search(todo)),
         'pct_2_decimales': bool(RE_PCT_2_DECIMALES.search(todo)),
-        'formato_correcto': not (RE_DECIMAL_INGLES.search(todo) or RE_EUROS_1_DECIMAL.search(todo)
-                                 or RE_PCT_2_DECIMALES.search(todo)),
+        'formato_correcto': not (RE_DECIMAL_INGLES.search(todo) or RE_EUROS_1_DECIMAL.search(todo)),
         'caracteres_resumen': len(resumen),
         'palabras_total': len(re.findall(r'\w+', todo)),
         'legibilidad_fh': fernandez_huerta(todo),

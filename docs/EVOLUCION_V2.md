@@ -101,3 +101,32 @@ Ver `07_experimentos_ia/README.md`.
   - nuevo método público `ServicioCoach.preparar()`, para que los experimentos usen exactamente
     los mismos HECHOS que el servicio;
   - texto de la plantilla para el caso de colchón nulo (antes indicaba «unos 0,0 meses»).
+- **Resultado del experimento A** (30 usuarios × 3 estrategias × 3 repeticiones + plantilla,
+  `gemini-3.5-flash-lite`, 16-17/12/2026): ver `07_experimentos_ia/resultados/`.
+
+### Análisis de errores de los controles (17/12/2026)
+
+La revisión de los textos bloqueados identificó falsos positivos en dos controles. Se refinaron y
+se recalcularon los resultados sobre las respuestas guardadas, sin nuevas llamadas al LLM. Se
+conservan ambas versiones (`pct_supera_controles` y `pct_supera_controles_original`).
+
+1. **Contenido prohibido.** «Invertir» se usa coloquialmente como «gastar» («el mes pasado
+   invertiste 365,26 € en alimentación»): 11 bloqueos, todos en few-shot. Ahora la regla solo se
+   activa si el verbo va seguido de un término financiero o del ahorro o el dinero del usuario.
+2. **Fidelidad numérica.**
+   - Se aceptaba solo el redondeo de Python (8,25 → 8,2) y no el habitual al alza (8,25 → 8,3),
+     y se marcaba la escala de la puntuación («30 sobre 100»).
+   - Ahora se acepta cualquier redondeo correcto a la precisión con que está escrita la cifra
+     (media unidad del último decimal) y se excluye la escala.
+   - Siguen bloqueándose los truncamientos (16,38 → 16,3) y las cifras recalculadas.
+
+Superación de los controles, reglas originales → reglas actuales:
+
+| Estrategia | Reglas originales | Reglas actuales |
+|---|---|---|
+| zero-shot | 80,0 % | 82,2 % |
+| few-shot | 84,4 % | 97,8 % |
+| encadenado | 84,4 % | 92,2 % |
+
+Las incidencias restantes son cifras no fieles. Las que se han revisado son sobre todo
+porcentajes truncados o recalculados: 17 en zero-shot, 3 en few-shot y 7 en encadenado.

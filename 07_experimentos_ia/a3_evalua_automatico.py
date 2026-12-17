@@ -24,19 +24,33 @@ from scipy import stats
 
 import comun
 from comun import CONDICIONES, COLOR_CONDICION, NOMBRE_CONDICION
+from app.domain.guardrails import verificar_narrativa
 from metricas_texto import metricas, tipo_incidencia
+
+
+def controles_actuales(r):
+    """Vuelve a aplicar los controles del servicio (versión actual de
+    guardrails.py) al texto guardado del LLM. Permite recalcular los
+    resultados si se refina un control, sin repetir llamadas a Gemini."""
+    n, h = r['narrativa_llm'], r['hechos']
+    if r['condicion'] == 'plantilla' or n is None:
+        return []
+    return verificar_narrativa(n, h, [o['categoria'] for o in h['oportunidades']],
+                               [x['tipo'] for x in h['senales']])
 
 
 def tabla_respuestas(registros):
     filas = []
     for r in registros:
         n = r['narrativa_llm']
+        incidencias = controles_actuales(r)
         fila = {'user_id': r['user_id'], 'segmento': r['segmento'], 'situacion': r['situacion'],
                 'condicion': r['condicion'], 'repeticion': r['repeticion'], 'modelo': r['modelo'],
                 'error_api': n is None,
-                # Una respuesta del LLM supera los controles si el servicio la mostró
-                # (origen 'llm'); la plantilla los supera por construcción.
-                'supera_controles': (r['condicion'] == 'plantilla' or r['origen_texto'] == 'llm')
+                # Controles con las reglas actuales (recalculados) y con las reglas
+                # vigentes durante el experimento (lo que el servicio decidió entonces).
+                'supera_controles': (not incidencias) if n is not None else None,
+                'supera_controles_original': (r['condicion'] == 'plantilla' or r['origen_texto'] == 'llm')
                 if n is not None else None,
                 'n_llamadas': len(r['llamadas']),
                 'latencia_ms': sum(c.get('latencia_ms') or 0 for c in r['llamadas']) or None,
@@ -44,7 +58,7 @@ def tabla_respuestas(registros):
                 'tokens_salida': sum(c.get('tokens_salida') or 0 for c in r['llamadas']) or None,
                 'resumen': (n or {}).get('resumen')}
         for t in ('cifra_no_fiel', 'contenido_prohibido', 'estructura', 'longitud'):
-            fila[f'inc_{t}'] = sum(tipo_incidencia(i) == t for i in r['incidencias'])
+            fila[f'inc_{t}'] = sum(tipo_incidencia(i) == t for i in incidencias)
         fila.update(metricas(n, r['hechos']))
         filas.append(fila)
     return pd.DataFrame(filas)
@@ -67,6 +81,7 @@ def resumen_por(df, claves):
         n_respuestas=('user_id', 'size'),
         pct_error_api=('error_api', 'mean'),
         pct_supera_controles=('supera_controles', 'mean'),
+        pct_supera_controles_original=('supera_controles_original', 'mean'),
         incidencias_cifra=('inc_cifra_no_fiel', 'sum'),
         incidencias_contenido=('inc_contenido_prohibido', 'sum'),
         incidencias_estructura=('inc_estructura', 'sum'),
@@ -75,6 +90,7 @@ def resumen_por(df, claves):
         pct_referencia_temporal=('referencia_temporal', 'mean'),
         completitud_oportunidades=('completitud_oportunidades', 'mean'),
         pct_formato_correcto=('formato_correcto', 'mean'),
+        pct_precision_excesiva=('pct_2_decimales', 'mean'),
         caracteres_resumen=('caracteres_resumen', 'mean'),
         palabras_total=('palabras_total', 'mean'),
         legibilidad_fh=('legibilidad_fh', 'mean'),
@@ -82,7 +98,8 @@ def resumen_por(df, claves):
         tokens_entrada=('tokens_entrada', 'mean'),
         tokens_salida=('tokens_salida', 'mean'),
     )
-    for c in ['pct_error_api', 'pct_supera_controles', 'pct_referencia_temporal', 'pct_formato_correcto',
+    for c in ['pct_error_api', 'pct_supera_controles', 'pct_supera_controles_original', 'pct_referencia_temporal',
+              'pct_formato_correcto', 'pct_precision_excesiva',
               'completitud_resumen', 'completitud_oportunidades']:
         agg[c] = (agg[c].astype(float) * 100).round(1)
     return agg.round(1)
@@ -197,12 +214,14 @@ def main():
     figuras(df, res)
 
     pd.set_option('display.width', 200)
-    cols = ['n_respuestas', 'pct_error_api', 'pct_supera_controles', 'completitud_resumen', 'pct_referencia_temporal',
-            'completitud_oportunidades', 'pct_formato_correcto', 'caracteres_resumen', 'legibilidad_fh',
+    cols = ['n_respuestas', 'pct_error_api', 'pct_supera_controles', 'pct_supera_controles_original',
+            'completitud_resumen', 'pct_referencia_temporal', 'completitud_oportunidades', 'pct_formato_correcto',
+            'pct_precision_excesiva', 'caracteres_resumen', 'legibilidad_fh',
             'latencia_mediana_ms', 'estabilidad_resumen']
     print('RESUMEN POR CONDICIÓN (porcentajes)')
+    print('  pct_supera_controles = reglas actuales; _original = reglas vigentes durante el experimento')
     print(res[cols].T.to_string())
-    print('\nIncidencias de los controles (número):')
+    print('\nIncidencias de los controles con las reglas actuales (número):')
     print(res[['incidencias_cifra', 'incidencias_contenido', 'incidencias_estructura',
                'incidencias_longitud']].to_string())
     if not pruebas.empty:

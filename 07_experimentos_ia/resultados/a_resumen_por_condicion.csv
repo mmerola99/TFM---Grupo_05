@@ -1,0 +1,5 @@
+condicion,n_respuestas,pct_error_api,pct_supera_controles,pct_supera_controles_original,incidencias_cifra,incidencias_contenido,incidencias_estructura,incidencias_longitud,completitud_resumen,pct_referencia_temporal,completitud_oportunidades,pct_formato_correcto,pct_precision_excesiva,caracteres_resumen,palabras_total,legibilidad_fh,latencia_mediana_ms,tokens_entrada,tokens_salida,estabilidad_resumen
+zero_shot,90,0.0,82.2,80.0,17,0,0,0,83.0,57.8,100.0,100.0,28.9,183.7,101.3,74.7,3234.0,852.5,264.2,57.7
+few_shot,90,0.0,97.8,84.4,3,0,0,0,98.9,100.0,100.0,100.0,46.7,180.0,95.9,71.9,4020.8,1717.5,268.5,80.5
+encadenado,90,0.0,92.2,84.4,7,0,0,0,48.9,21.1,99.7,100.0,24.4,219.1,102.9,71.2,8098.0,1631.4,449.1,44.1
+plantilla,30,0.0,100.0,100.0,0,0,0,0,100.0,100.0,100.0,100.0,0.0,158.1,95.8,76.3,,,,

@@ -4,8 +4,9 @@ Controles automáticos (guardrails) del texto generado por el LLM.
 El LLM solo redacta. Antes de mostrar su texto al usuario se comprueba:
 
 1. Fidelidad numérica: toda cifra del texto debe coincidir con una cifra de
-   los HECHOS calculados por los modelos y las reglas (admitiendo el
-   redondeo a 0, 1 o 2 decimales y el formato español 1.234,56).
+   los HECHOS calculados por los modelos y las reglas, o ser un redondeo
+   correcto de ella a la precisión con que está escrita (formato español
+   1.234,56). Se excluye la escala de la puntuación («30 sobre 100»).
 2. Contenido prohibido: recomendaciones de productos financieros
    (inversión, crédito), promesas o garantías y juicios de valor sobre el
    usuario.
@@ -29,7 +30,14 @@ CONTENIDO_PROHIBIDO = {
     # Términos elegidos para evitar falsos positivos frecuentes en español
     # ("pequeñas acciones", "fondo de emergencia", "un gasto mayor de lo
     # habitual" no se marcan).
-    'producto_inversion': r'\binvert\w*|\binviert\w*|\binversion\w*|\bacciones (de|en) \w+|\bcomprar acciones\b|'
+    # [v2-evolucion] Regla refinada tras el análisis de errores del experimento A:
+    # «invertir» se usa coloquialmente como «gastar» («el mes pasado invertiste
+    # 514 € en alimentación»), lo que producía falsos positivos. Ahora solo se
+    # marca «invertir/inversión» si va seguido, a pocas palabras, de un término
+    # financiero o del ahorro/dinero del usuario.
+    'producto_inversion': r'\b(invert|inviert|inversion)\w*\b(\W+\w+){0,4}?\W+(bolsa|fondos?|acciones|cripto\w*|'
+                          r'bitcoin|etfs?|mercados?|rentabilidad|productos? financieros?|depositos?|ahorros?|dinero|'
+                          r'el resto|lo que sobre)\b|\bacciones (de|en) \w+|\bcomprar acciones\b|'
                           r'\bbolsa de valores\b|\bfondos? (de inversion|indexados?)\b|\bcripto\w*|\bbitcoin\b|'
                           r'\betfs?\b|\bdepositos? a plazo\b|\bplan(es)? de pensiones\b',
     'producto_credito': r'\bprestamo\w*|\bcredito\w*|\bfinanciacion\b|\bfinanciar\b|\bhipoteca\w*|\bmicrocredito\w*',
@@ -42,6 +50,20 @@ CONTENIDO_PROHIBIDO = {
 def _sin_acentos(texto: str) -> str:
     return ''.join(c for c in unicodedata.normalize('NFD', texto.lower())
                    if unicodedata.category(c) != 'Mn')
+
+
+def interpretaciones_con_decimales(cadena: str) -> List[tuple]:
+    """Como `interpretaciones`, pero con el número de decimales con que está
+    escrita la cifra en cada lectura: ('16,3' -> [(16.3, 1)])."""
+    c = cadena.lstrip('-')
+    lecturas = []
+    if re.fullmatch(r'\d{1,3}(?:\.\d{3})+(?:,\d+)?', c):
+        lecturas.append((float(c.replace('.', '').replace(',', '.')), len(c.split(',')[1]) if ',' in c else 0))
+    if ',' in c and '.' not in c:
+        lecturas.append((float(c.replace(',', '.')), len(c.split(',')[1])))
+    if re.fullmatch(r'\d+(?:\.\d+)?', c):
+        lecturas.append((float(c), len(c.split('.')[1]) if '.' in c else 0))
+    return lecturas
 
 
 def interpretaciones(cadena: str) -> List[float]:
@@ -88,15 +110,33 @@ def cifras_permitidas(hechos) -> Set[float]:
     return permitidas
 
 
-def cifra_es_fiel(valor: float, permitidas: Iterable[float]) -> bool:
+def cifra_es_fiel(valor: float, permitidas: Iterable[float], decimales: int = None) -> bool:
+    """¿Es `valor` una de las cifras permitidas, o un redondeo correcto de
+    alguna de ellas?
+
+    [v2-evolucion] Si se conoce con cuántos decimales está escrita la cifra,
+    se acepta cualquier redondeo correcto a esa precisión (|valor - p| <=
+    media unidad del último decimal). Así se admiten tanto el redondeo
+    «al alza» habitual (8,25 -> 8,3) como el de Python (8,25 -> 8,2), y se
+    sigue rechazando un truncamiento (16,38 -> 16,3) o una cifra recalculada.
+    """
     valor = abs(valor)
+    tolerancia = None if decimales is None else 0.5 * 10 ** (-decimales) + 1e-9
     for p in permitidas:
         if abs(valor - p) <= 0.005:
             return True
-        for dec in (0, 1, 2):
-            if abs(valor - round(p, dec)) <= 1e-6:
+        if tolerancia is not None:
+            if abs(valor - p) <= tolerancia:
                 return True
+        else:
+            for dec in (0, 1, 2):
+                if abs(valor - round(p, dec)) <= 1e-6:
+                    return True
     return False
+
+
+# Cifras que forman parte de una escala y no de los HECHOS («30 sobre 100»).
+_ESCALAS = re.compile(r'\bsobre 100\b(?!\s*(€|%|euros))|\b(de|sobre) 100 puntos\b')
 
 
 def verificar_texto(campo: str, texto: str, permitidas: Set[float]) -> List[str]:
@@ -106,8 +146,8 @@ def verificar_texto(campo: str, texto: str, permitidas: Set[float]) -> List[str]
     maximo = LONGITUD_MAXIMA.get(campo.split('.')[-1].split('[')[0])
     if maximo and len(texto) > maximo:
         incidencias.append(f"{campo}: longitud {len(texto)} > {maximo}")
-    for cadena in extraer_cifras(texto):
-        if not any(cifra_es_fiel(v, permitidas) for v in interpretaciones(cadena)):
+    for cadena in extraer_cifras(_ESCALAS.sub(' ', texto)):
+        if not any(cifra_es_fiel(v, permitidas, d) for v, d in interpretaciones_con_decimales(cadena)):
             incidencias.append(f"{campo}: cifra no presente en los hechos ({cadena})")
     normalizado = _sin_acentos(texto)
     for tipo, patron in CONTENIDO_PROHIBIDO.items():
